@@ -17,6 +17,7 @@ import type { Asset, AssetTransaction } from '@/types'
 const api = vi.hoisted(() => ({
   assets: {
     list: vi.fn(),
+    archivedCount: vi.fn(),
     portfolioTrend: vi.fn(),
     allTransactions: vi.fn(),
     transactions: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('@/hooks/use-display-locale', () => ({
 vi.mock('@/hooks/use-privacy-mode', () => ({
   usePrivacyMode: () => ({ mask: (value: string) => value }),
 }))
+vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }),
@@ -73,6 +75,7 @@ function makeHolding(overrides: Partial<Asset> = {}): Asset {
     purchase_date: '2025-01-15',
     purchase_price: 300,
     sell_date: null,
+    is_sold: false,
     sell_price: null,
     growth_type: null,
     growth_rate: null,
@@ -95,6 +98,7 @@ function makeHolding(overrides: Partial<Asset> = {}): Asset {
     last_price: 300,
     last_price_at: null,
     logo_url: null,
+    provider_value_date: null,
     average_price: 300,
     total_invested: 489,
     realized_gain: 0,
@@ -142,6 +146,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // Only Date is faked, so the dialog opens on a known day.
   vi.setSystemTime(new Date('2026-10-27T12:00:00'))
+  api.assets.archivedCount.mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
   api.assets.addTransaction.mockResolvedValue(makeHolding())
   api.fxRates.status.mockResolvedValue({ configured: true })
 })

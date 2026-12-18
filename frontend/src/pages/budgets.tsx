@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertCircle, CalendarIcon, Repeat, Sparkles } from 'lucide-react'
+import { AlertCircle, CalendarIcon, Copy as CopyIcon, Repeat, Sparkles } from 'lucide-react'
 import { format } from 'date-fns'
 import { useDisplayLocale } from '@/hooks/use-display-locale'
 import { monthLabel, monthRange, shiftMonth } from '@/lib/month-utils'
@@ -18,6 +18,7 @@ import { MonthPicker } from '@/components/ui/monthpicker'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageHeader } from '@/components/page-header'
 import { BudgetSpendingProgress } from '@/components/budget-spending-progress'
+import { BudgetCopyDialog } from '@/components/budget-copy-dialog'
 import { TransactionDrillDown } from '@/components/transaction-drill-down'
 import { CategoryIcon } from '@/components/category-icon'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
@@ -28,7 +29,7 @@ import { useSidebarState } from '@/contexts/sidebar-state-context'
 import { cn } from '@/lib/utils'
 import { useEffectiveTimezone } from '@/hooks/use-timezone'
 import { resolveDateFnsLocale } from '@/lib/date-fns-locale'
-import { parseBudgetDraft, planBudgetChange, type BudgetOperation } from '@/lib/budget-settings-utils'
+import { budgetDisplayAmount, parseBudgetDraft, planBudgetChange, type BudgetOperation } from '@/lib/budget-settings-utils'
 import { todayInTimezone } from '@/lib/date-utils'
 import { formatAmountInput, formatCurrency } from '@/lib/format'
 import type { BudgetSuggestion, Category } from '@/types'
@@ -77,6 +78,7 @@ function SpendHistory({ values, labels }: { values: number[]; labels: string[] }
 
 export default function BudgetsPage() {
   const { t, i18n } = useTranslation()
+  const id = useId()
   const { mask, privacyMode } = usePrivacyMode()
   const { user } = useAuth()
   const { canWrite } = useWorkspace()
@@ -99,6 +101,7 @@ export default function BudgetsPage() {
   const [drillDownCategoryId, setDrillDownCategoryId] = useState<string | null>(null)
   const [focusedCategoryId, setFocusedCategoryId] = useState<string | null>(null)
   const [suggestOpen, setSuggestOpen] = useState(false)
+  const [copyOpen, setCopyOpen] = useState(false)
   const [suggestMonths, setSuggestMonths] = useState(3)
   const [suggestRecurring, setSuggestRecurring] = useState(false)
   const [suggestEdits, setSuggestEdits] = useState<Record<string, { checked: boolean; amount: string }>>({})
@@ -121,7 +124,7 @@ export default function BudgetsPage() {
 
   const fmt = (amount: number) => mask(formatCurrency(amount, userCurrency, locale))
 
-  const { data: budgetsList, isLoading: budgetsLoading, isError: budgetsError, error: budgetsLoadError, refetch: refetchBudgets } = useQuery({
+  const { data: budgetsList, isLoading: budgetsLoading, isFetching: budgetsFetching, isError: budgetsError, error: budgetsLoadError, refetch: refetchBudgets } = useQuery({
     queryKey: ['budgets', selectedMonth],
     queryFn: () => budgetsApi.list(monthParam),
   })
@@ -164,7 +167,10 @@ export default function BudgetsPage() {
     () => new Map((budgetsList ?? []).map((budget) => [budget.category_id, budget])),
     [budgetsList],
   )
-  const savedAmount = (categoryId: string) => Number(budgetByCategory.get(categoryId)?.amount ?? 0)
+  const savedAmount = (categoryId: string) => {
+    const budget = budgetByCategory.get(categoryId)
+    return budget ? budgetDisplayAmount(budget) : 0
+  }
   const draftFor = (categoryId: string) => drafts[categoryId] ?? (savedAmount(categoryId) > 0 ? formatAmountInput(savedAmount(categoryId), locale) : '')
   // New budgets repeat every month unless switched off, like the old add dialog's default.
   const recurringFor = (categoryId: string) => current.recurring[categoryId] ?? budgetByCategory.get(categoryId)?.is_recurring ?? true
@@ -263,31 +269,47 @@ export default function BudgetsPage() {
         section={t('nav.groupSetup')}
         title={t('budgets.settingsTitle')}
         action={
-          <div className="flex flex-wrap items-center gap-1">
-            <button type="button" className={STEP_BUTTON} aria-label={t('budgets.previousMonth')} onClick={() => selectMonth(shiftMonth(selectedMonth, -1))}>‹</button>
-            <Popover open={monthCalOpen} onOpenChange={setMonthCalOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center gap-2 border border-border rounded-lg px-3 py-1.5 text-sm bg-card text-foreground hover:bg-muted/50 transition-all cursor-pointer min-w-[180px]"
-                >
-                  <CalendarIcon className="size-3.5 text-muted-foreground" />
-                  {monthTitle}
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="center" className="w-auto p-0">
-                <MonthPicker
-                  locale={dateFnsLocale}
-                  selectedMonth={new Date(`${selectedMonth}-01T00:00:00`)}
-                  onMonthSelect={(date) => {
-                    if (!date) return
-                    selectMonth(format(date, 'yyyy-MM'))
-                    setMonthCalOpen(false)
-                  }}
-                />
-              </PopoverContent>
-            </Popover>
-            <button type="button" className={STEP_BUTTON} aria-label={t('budgets.nextMonth')} onClick={() => selectMonth(shiftMonth(selectedMonth, 1))}>›</button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canWrite && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 h-8"
+                // Without the month's budgets the dialog cannot tell which
+                // categories are missing, so it would overstate the copy —
+                // and a refetch still in flight is just as stale.
+                disabled={budgetsLoading || budgetsFetching || budgetsError || !budgetsList}
+                onClick={() => setCopyOpen(true)}
+              >
+                <CopyIcon size={13} /> {t('budgets.copyAction')}
+              </Button>
+            )}
+            <div className="flex flex-wrap items-center gap-1">
+              <button type="button" className={STEP_BUTTON} aria-label={t('budgets.previousMonth')} onClick={() => selectMonth(shiftMonth(selectedMonth, -1))}>‹</button>
+              <Popover open={monthCalOpen} onOpenChange={setMonthCalOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex items-center justify-center gap-2 border border-border rounded-lg px-3 py-1.5 text-sm bg-card text-foreground hover:bg-muted/50 transition-all cursor-pointer min-w-[180px]"
+                  >
+                    <CalendarIcon className="size-3.5 text-muted-foreground" />
+                    {monthTitle}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="center" className="w-auto p-0">
+                  <MonthPicker
+                    locale={dateFnsLocale}
+                    selectedMonth={new Date(`${selectedMonth}-01T00:00:00`)}
+                    onMonthSelect={(date) => {
+                      if (!date) return
+                      selectMonth(format(date, 'yyyy-MM'))
+                      setMonthCalOpen(false)
+                    }}
+                  />
+                </PopoverContent>
+              </Popover>
+              <button type="button" className={STEP_BUTTON} aria-label={t('budgets.nextMonth')} onClick={() => selectMonth(shiftMonth(selectedMonth, 1))}>›</button>
+            </div>
           </div>
         }
       />
@@ -303,6 +325,17 @@ export default function BudgetsPage() {
           ) : undefined}
         />
 
+        {canWrite && !budgetsFetching && budgetsList?.length === 0 && allCategories.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/20 px-4 py-3 sm:px-5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">{t('budgets.empty')}</p>
+              <p className="text-xs text-muted-foreground">{t('budgets.copyEmptyHint')}</p>
+            </div>
+            <Button variant="outline" size="sm" className="gap-1.5 h-8" onClick={() => setCopyOpen(true)}>
+              <CopyIcon size={13} /> {t('budgets.copyAction')}
+            </Button>
+          </div>
+        )}
         {spendingError && !noAccounts && (
           <div role="alert" className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 text-sm text-destructive">
             <span>{t('budgets.spendingError')}</span>
@@ -407,11 +440,13 @@ export default function BudgetsPage() {
       <Dialog open={suggestOpen} onOpenChange={(open) => { setSuggestOpen(open); if (!open) setSuggestEdits({}) }}>
         <DialogContent>
           <DialogHeader><DialogTitle>{t('budgets.suggestTitle')}</DialogTitle></DialogHeader>
-          <div className="space-y-4">
+          {/* DialogContent is a grid: min-w-0 stops this wrapper growing to its widest row. */}
+          <div className="space-y-4 min-w-0">
             <div className="flex items-center gap-4">
               <div className="space-y-1">
-                <Label>{t('budgets.suggestPeriod')}</Label>
+                <Label htmlFor={`${id}-suggest-period`}>{t('budgets.suggestPeriod')}</Label>
                 <select
+                  id={`${id}-suggest-period`}
                   value={suggestMonths}
                   onChange={(event) => { setSuggestMonths(Number(event.target.value)); setSuggestEdits({}) }}
                   className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
@@ -419,8 +454,8 @@ export default function BudgetsPage() {
                   {[3, 6, 12].map((months) => <option key={months} value={months}>{months} {t('budgets.suggestMonths')}</option>)}
                 </select>
               </div>
-              <label className="flex items-center gap-2 cursor-pointer mt-5">
-                <input type="checkbox" checked={suggestRecurring} onChange={(event) => setSuggestRecurring(event.target.checked)} className="rounded border-border" />
+              <label htmlFor={`${id}-suggest-recurring`} className="flex items-center gap-2 cursor-pointer mt-5">
+                <input id={`${id}-suggest-recurring`} type="checkbox" checked={suggestRecurring} onChange={(event) => setSuggestRecurring(event.target.checked)} className="rounded border-border" />
                 <span className="text-sm text-foreground">{t('budgets.repeatEveryMonth')}</span>
               </label>
             </div>
@@ -436,25 +471,31 @@ export default function BudgetsPage() {
                 {suggestable.map((suggestion) => {
                   const row = rowFor(suggestion)
                   return (
-                    <div key={suggestion.category_id} className="flex items-center gap-3 border-b border-border last:border-0 px-3 py-2">
+                    // On a phone the name gets its own line and spent + amount sit under it;
+                    // from sm up it is one line again. The amount input never shrinks.
+                    <div key={suggestion.category_id} className="flex items-start sm:items-center gap-3 border-b border-border last:border-0 px-3 py-2">
                       <input
                         type="checkbox"
                         checked={row.checked}
                         onChange={(event) => setSuggestEdits((previous) => ({ ...previous, [suggestion.category_id]: { ...rowFor(suggestion), checked: event.target.checked } }))}
-                        className="rounded border-border"
+                        className="mt-1.5 sm:mt-0 shrink-0 rounded border-border"
                         aria-label={suggestion.category_name}
                       />
-                      <span className="flex-1 text-sm font-medium text-foreground truncate">{suggestion.category_name}</span>
-                      <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">{t('budgets.suggestSpent', { amount: fmt(Number(suggestion.total_spent)) })}</span>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={row.amount}
-                        onChange={(event) => setSuggestEdits((previous) => ({ ...previous, [suggestion.category_id]: { ...rowFor(suggestion), amount: event.target.value } }))}
-                        className="w-24 h-8"
-                        aria-label={`${suggestion.category_name} ${t('budgets.amount')}`}
-                      />
+                      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                        <span className="min-w-0 break-words text-sm font-medium text-foreground sm:flex-1 sm:truncate">{suggestion.category_name}</span>
+                        <div className="flex items-center justify-between gap-3 sm:justify-end">
+                          <span className="min-w-0 text-xs text-muted-foreground tabular-nums">{t('budgets.suggestSpent', { amount: fmt(Number(suggestion.total_spent)) })}</span>
+                          <Input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={row.amount}
+                            onChange={(event) => setSuggestEdits((previous) => ({ ...previous, [suggestion.category_id]: { ...rowFor(suggestion), amount: event.target.value } }))}
+                            className="w-28 h-8 shrink-0"
+                            aria-label={`${suggestion.category_name} ${t('budgets.amount')}`}
+                          />
+                        </div>
+                      </div>
                     </div>
                   )
                 })}
@@ -467,6 +508,16 @@ export default function BudgetsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <BudgetCopyDialog
+        // A fresh mount per opening resets the source month and the strategy.
+        key={copyOpen ? selectedMonth : 'closed'}
+        open={copyOpen}
+        onOpenChange={setCopyOpen}
+        targetMonth={selectedMonth}
+        targetBudgets={budgetsList ?? []}
+        targetRefreshing={budgetsFetching}
+      />
 
       {/* Save bar: same fixed placement as the transactions bulk-action bar, so it
           stays in reach while editing a long list. */}
@@ -504,7 +555,11 @@ export default function BudgetsPage() {
               month: monthLabel(selectedMonth, uiLocale),
             }),
             category_id: drillDownCategoryId,
-            type: 'debit',
+            // The budget's spending less what came back to it (#1177).
+            type: 'expense',
+            // With no accounts picked, the spending is the user's own: less
+            // what was settled or reimbursed, too.
+            ownShareCredits: activeAccountIds === null,
             ...monthRange(selectedMonth),
             account_ids: activeAccountIds ?? undefined,
           }}

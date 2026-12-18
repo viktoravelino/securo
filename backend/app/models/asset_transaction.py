@@ -3,11 +3,12 @@ from datetime import date as _date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, false, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.asset import ASSET_QUANTITY_DECIMALS
 
 if TYPE_CHECKING:
     from app.models.asset import Asset
@@ -46,13 +47,23 @@ class AssetTransaction(Base):
         UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
     )
     kind: Mapped[str] = mapped_column(String(8))  # buy, sell, split
-    quantity: Mapped[Decimal] = mapped_column(Numeric(precision=18, scale=6))
-    price: Mapped[Decimal] = mapped_column(Numeric(precision=18, scale=6))  # per-share, asset currency
+    quantity: Mapped[Decimal] = mapped_column(Numeric(precision=20, scale=ASSET_QUANTITY_DECIMALS))
+    # Existing trades were rounded to six decimals and existing splits replay
+    # at that precision so an already closed position stays closed.
+    legacy_quantity_precision: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    price: Mapped[Decimal] = mapped_column(Numeric(precision=28, scale=12))  # per-share, asset currency
     fee: Mapped[Decimal] = mapped_column(Numeric(precision=15, scale=2), default=Decimal("0"))
     date: Mapped[_date] = mapped_column(Date, index=True)
     source: Mapped[str] = mapped_column(String(128), default="manual")  # manual, import, or the connection's provider
     external_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    # An imported order paid in another currency than the holding's keeps what
+    # the file said before conversion, so importing the same file again finds
+    # it whatever the exchange table says by then (#1358). NULL otherwise.
+    source_currency: Mapped[Optional[str]] = mapped_column(String(3), nullable=True)
+    # Unbounded on purpose: this is the file's own price, compared exactly on a
+    # re-upload, so it must not be rounded the way the ledger price is.
+    source_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(), nullable=True)
     # Split only: the `old_units` held before the split became `new_units` after
     # it, so a 100-for-1 split is 1 → 100 and a 1-for-10 reverse split is 10 → 1.
     # NULL on buys and sells. A split itself stores 0 quantity, price and fee.

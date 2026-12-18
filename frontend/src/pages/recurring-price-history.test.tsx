@@ -37,10 +37,13 @@ const privacy = vi.hoisted(() => ({ enabled: false }))
 const display = vi.hoisted(() => ({ locale: 'en-US' }))
 
 vi.mock('@/lib/api', () => api)
+// The card-detected section has its own tests; these cover price history.
+vi.mock('@/components/card-recurring-section', () => ({ CardRecurringSection: () => null }))
 
 vi.mock('@/hooks/use-display-locale', () => ({
   useDisplayLocale: () => display.locale,
   useDateLocale: () => 'en-US',
+  useDisplayLocaleSettled: () => true,
 }))
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -83,6 +86,12 @@ const netflix: RecurringTransaction = {
   next_occurrence: '2026-04-01',
   amount_primary: null,
   fx_rate_used: null,
+  business_day: null,
+  count_saturdays: false,
+  holiday_calendar: null,
+  grace_days: 0,
+  match_keywords: null,
+  amount_tolerance_percent: 0,
 }
 
 const gym: RecurringTransaction = {
@@ -491,7 +500,8 @@ describe('Recurring maintainer correction regressions', () => {
     expect(screen.queryByRole('heading', { name: t('recurring.priceChangesTitle') })).not.toBeInTheDocument()
     expect(screen.queryByText(t('recurring.priceChangesEmpty'))).not.toBeInTheDocument()
     // The recurring table remains; no empty card shell is left behind.
-    expect(container.querySelectorAll('.bg-card')).toHaveLength(1)
+    // Cards are rounded-xl; the month stepper's bg-card buttons are not cards.
+    expect(container.querySelectorAll('.bg-card.rounded-xl')).toHaveLength(1)
     expect(historyButton('Netflix')).toBeInTheDocument()
   })
 
@@ -543,10 +553,10 @@ describe('Recurring maintainer correction regressions', () => {
   })
 
   const effects = [
-    ['debit', 'increase', increaseEvent, 'text-rose-500'],
-    ['debit', 'decrease', decreaseEvent, 'text-emerald-600'],
-    ['credit', 'increase', increaseEvent, 'text-emerald-600'],
-    ['credit', 'decrease', decreaseEvent, 'text-rose-500'],
+    ['debit', 'increase', increaseEvent, 'text-rose-700'],
+    ['debit', 'decrease', decreaseEvent, 'text-emerald-700'],
+    ['credit', 'increase', increaseEvent, 'text-emerald-700'],
+    ['credit', 'decrease', decreaseEvent, 'text-rose-700'],
   ] as const
 
   for (const surface of ['Recent', 'history'] as const) {
@@ -567,7 +577,7 @@ describe('Recurring maintainer correction regressions', () => {
       const directionKey = event.direction === 'increase' ? 'priceChangeIncrease' : 'priceChangeDecrease'
       const indicator = within(row).getByText(t(`recurring.${directionKey}`))
       expect(indicator).toHaveClass(color)
-      expect(indicator).not.toHaveClass(color === 'text-rose-500' ? 'text-emerald-600' : 'text-rose-500')
+      expect(indicator).not.toHaveClass(color === 'text-rose-700' ? 'text-emerald-700' : 'text-rose-700')
       expect(indicator.querySelector('svg')).toHaveClass(
         event.direction === 'increase' ? 'lucide-trending-up' : 'lucide-trending-down'
       )
@@ -606,7 +616,7 @@ describe('Recurring maintainer correction regressions', () => {
     const row = await screen.findByTestId('price-change-row')
     const indicator = within(row).getByText(t('recurring.priceChangeIncrease'))
     expect(indicator).toHaveClass('text-muted-foreground')
-    expect(indicator).not.toHaveClass('text-rose-500', 'text-emerald-600')
+    expect(indicator).not.toHaveClass('text-rose-700', 'text-emerald-700')
   })
 
   it('keeps the generic history badge economically neutral', async () => {
@@ -620,6 +630,6 @@ describe('Recurring maintainer correction regressions', () => {
     const dialog = await screen.findByRole('dialog')
     const badge = await within(dialog).findByText(t('recurring.priceChangeBadge'))
     expect(badge).toHaveClass('text-muted-foreground')
-    expect(badge).not.toHaveClass('text-rose-500', 'text-emerald-600')
+    expect(badge).not.toHaveClass('text-rose-700', 'text-emerald-700')
   })
 })

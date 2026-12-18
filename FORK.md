@@ -5,14 +5,17 @@ Its `main` branch is the latest upstream release plus a few changes. It builds t
 
 ## What the fork adds
 
-- The Reports page has an Income Statement (DRE) tab. Files: `frontend/src/lib/income-statement.ts`, `frontend/src/components/reports/IncomeStatementTable.tsx`, and the per-period investments and category-group fields in `backend/app/services/report_service.py`.
+- The Reports page has an Income Statement (DRE) tab. Files: `frontend/src/lib/income-statement.ts`, `frontend/src/components/reports/IncomeStatementTable.tsx`, and the per-period investments, category-group fields and net-negative categories in the trend composition in `backend/app/services/report_service.py`.
 - Upstream added its own "Income & expense statement" tab in `v0.20.0`. The fork keeps both tabs for now, so the values can be compared. When the comparison ends, remove one of them. The fork's tab is `income_statement` in `frontend/src/pages/reports.tsx` and in `REPORTS` in `frontend/src/lib/library.ts`.
 - The dashboard has an optional Spending ranking widget (`spending-ranking`): the month's spending per category as sorted bars, with a last-month marker and a budget tick. Files: `frontend/src/components/spending-ranking-widget.tsx`, `frontend/src/lib/spending-ranking.ts`, and the entry in `DASHBOARD_WIDGETS` in `frontend/src/lib/library.ts`. It is optional: add it from the dashboard library.
-- Refunds net against their category. The fork uses upstream's refund model: a refund is a `credit` with a positive amount, usually in the purchase's category. The helper `backend/app/services/category_side.py` sets each category's side from the workspace history. When its debit volume is at least its credit volume, it is an expense category. Otherwise it is an income category. Per period, an expense category's value is debits minus credits, with no clamp at 0, so a month with only a refund shows a negative value, and spending by category keeps a category whose net is negative. Uncategorized rows are not netted. A transaction split across categories (upstream's category lines) nets per line, and the helper computes each category's side from the lines. The dashboard, reports, transaction summaries and account summaries use this helper. A credit card's refund counts in the bill only, not as income.
+- Spending by category keeps a category whose net is negative, so the list adds up to the expenses card. Upstream drops it. File: `get_spending_by_category` in `backend/app/services/dashboard_service.py`. The tests for the fork's backend changes are in `backend/tests/test_fork_reports.py`.
+- `/api/health` checks PostgreSQL and Redis, and returns 503 when one of them does not answer. File: `backend/app/main.py`.
 
 Three paths exist only in the fork, so a merge from upstream never conflicts with them: `FORK.md`, `.github/workflows/lab-images.yml` and `lab/`.
 
 ## Refund model history
+
+From `v0.27.0-lab.1` the fork uses upstream's refund rule: the Income switch of the category decides. A credit in a category without the switch is money back and lowers that category's spending. The fork's own helper, `category_side.py`, worked this out from the category's history, and is gone.
 
 Until `v0.16.6-lab.2`, the fork modeled a refund as a `debit` with a negative amount. That model came from `fix/negative-debits-inflow`, the Refund transaction type, and a recurring refund fix. `v0.17.0-lab.1` dropped that model.
 
@@ -53,7 +56,7 @@ A push made with `GITHUB_TOKEN` cannot change files in `.github/workflows/`, and
 
 1. Fetch upstream: `git fetch upstream --tags`.
 2. Merge the new release into `main`, for example `git merge v0.16.6`. Resolve conflicts if there are any.
-   Conflicts are likely in the services that use `category_side.py` and in `reports.tsx`. Keep the netting in each spot.
+   Conflicts are likely in `report_service.py`, `dashboard_service.py` and `reports.tsx`. Keep what "What the fork adds" lists.
 3. Run the checks. The frontend needs `npm ci`, `npm run lint`, `npm run build` and `npm test`. The backend needs `ruff check .`, `ty check .` and `pytest`.
 4. Tag `main`, for example `git tag v0.16.6-lab.1`.
 5. Push `main` and the tag: `git push origin main v0.16.6-lab.1`.
